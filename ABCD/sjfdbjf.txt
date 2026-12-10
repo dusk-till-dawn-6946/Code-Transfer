@@ -522,3 +522,183 @@ Generate actual compilable C# code.
 Preserve existing code.
 
 Only add missing functionality.
+
+
+========================================================
+GETLOCATIONCONFIGURATIONS IMPLEMENTATION
+========================================================
+
+Use this exact query.
+
+Do not redesign.
+
+Do not query departments separately.
+
+Do not process department-wise during procedure execution.
+
+Query:
+
+SELECT
+    COMPANY_CODE,
+    IMPACT_LEVEL,
+    LISTAGG(DEPARTMENT_CODE, '|')
+        WITHIN GROUP (ORDER BY DEPARTMENT_CODE) AS DEPT_CODES
+FROM
+(
+    SELECT DISTINCT
+        CTM_VALUE AS COMPANY_CODE,
+        CTM_MAP   AS IMPACT_LEVEL,
+        CTM_SEQ   AS DEPARTMENT_CODE
+    FROM HRACE.T_CEMP_TYPE_MASTER
+    WHERE CTM_TYPE = 'BATCH-ATNDNC-MAIL'
+      AND CTM_STATUS = 'A'
+)
+GROUP BY
+    COMPANY_CODE,
+    IMPACT_LEVEL
+ORDER BY
+    COMPANY_CODE,
+    IMPACT_LEVEL
+
+Map query output to:
+
+public class LocationImpactConfig
+{
+    public string CompanyCode { get; set; }
+
+    public string ImpactLevel { get; set; }
+
+    public string DepartmentCodes { get; set; }
+}
+
+========================================================
+EXECUTION FLOW
+========================================================
+
+The batch execution unit is:
+
+LocationCode + ImpactLevel
+
+NOT
+
+LocationCode + Department
+
+NOT
+
+Department
+
+Example query output:
+
+4800 | HIGH   | 4801|4802|4803
+4800 | MEDIUM | 4810|4811
+1000 | LOW    | 001|002
+
+This means:
+
+Procedure Call #1
+
+LocationCode = 4800
+ImpactLevel = HIGH
+DepartmentCodes = 4801|4802|4803
+
+Procedure Call #2
+
+LocationCode = 4800
+ImpactLevel = MEDIUM
+DepartmentCodes = 4810|4811
+
+Procedure Call #3
+
+LocationCode = 1000
+ImpactLevel = LOW
+DepartmentCodes = 001|002
+
+Departments must be passed as pipe-separated string to:
+
+PRC_GENERATE_ATTENDANCE_AUTOMAIL_STAGE
+
+The Oracle procedure already contains logic to split department codes using REGEXP_SUBSTR.
+
+C# must not split departments.
+
+C# must not invoke procedure department-wise.
+
+========================================================
+LOCATION WORKBOOK FLOW
+========================================================
+
+After all procedure executions complete:
+
+Get distinct locations from:
+
+ATT_AUTO_MAIL_BATCH_STAGE
+
+using:
+
+SELECT DISTINCT LOCATION_CODE
+FROM HRACE.ATT_AUTO_MAIL_BATCH_STAGE
+WHERE BATCH_ID = :batchId
+
+For each location:
+
+Load stage data once:
+
+SELECT *
+FROM HRACE.ATT_AUTO_MAIL_BATCH_STAGE
+WHERE BATCH_ID = :batchId
+AND LOCATION_CODE = :locationCode
+
+Then:
+
+Split in memory using LINQ.
+
+Do NOT execute one query per worksheet.
+
+Do NOT execute one query per report type.
+
+Workbook generation must happen from the in-memory dataset.
+
+========================================================
+LOCATION MAIL FLOW
+========================================================
+
+Workbook is:
+
+Location scoped
+
+One workbook per location.
+
+Mail is:
+
+Department scoped.
+
+For every department configured for that location:
+
+Build department-specific preview.
+
+Attach same location workbook.
+
+Send mail.
+
+========================================================
+LOOSE COUPLING RULE
+========================================================
+
+Location recipient query may change in future.
+
+Always consume aliases:
+
+MAIL_ID
+COMPANY_CODE
+DEPARTMENT_CODE
+
+Never consume physical column names.
+
+Never reference:
+
+CTM_SEQ
+CTM_TYPE_DESC
+
+inside business logic.
+
+Only consume aliases returned by query.
