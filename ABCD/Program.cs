@@ -27,6 +27,7 @@ namespace ATTENDANCE_AUTOMAILER
         private const string SmtpHost = "144.0.11.253";
         private const int SmtpPort = 25;
         private const bool SmtpEnableSsl = false;
+        private const int SmtpTimeout = 100000;
 
         private static readonly string connection = ConfigurationManager.ConnectionStrings["OraConnGatepass"].ConnectionString;
 
@@ -998,37 +999,13 @@ namespace ATTENDANCE_AUTOMAILER
             string subject = "Attendance Violation Report - Location " + locationCode + " - " + request.RunDate.ToString("dd-MM-yyyy");
             string mailBody = BuildMailBody(locationCode, request.RunDate, departmentCode, departmentRows);
 
-            bool mailSent = false;
-
-            if (request.NoMail)
-            {
-                BatchLogger.Log(batchId, BatchName, request.RunDate, locationCode, department.ImpactLevel, request.ShiftList, "MAIL", "SKIPPED", "Mail skipped for department " + departmentCode + " because --noMail was passed");
-            }
-            else
-            {
-                try
-                {
-                    SendMail(subject, mailBody, recipients, workbook);
-                    mailSent = true;
-
-                    BatchLogger.Log(batchId, BatchName, request.RunDate, locationCode, department.ImpactLevel, request.ShiftList, "MAIL", "COMPLETED", "Mail sent for department " + departmentCode + " to " + string.Join(";", recipients.ToArray()));
-                }
-                catch (Exception ex)
-                {
-                    BatchLogger.Log(batchId, BatchName, request.RunDate, locationCode, department.ImpactLevel, request.ShiftList, "MAIL", "FAILED", "Mail send failed for department " + departmentCode, ex.Message, ex.ToString());
-                }
-            }
-
-            if (mailSent)
-            {
-                return;
-            }
+            string mailDropPath = null;
 
             savedWorkbookPath = EnsureWorkbookFile(batchId, request, locationCode, department, workbook, savedWorkbookPath);
 
             try
             {
-                string mailDropPath = WriteMailDrop(locationCode, departmentCode, subject, recipients, mailBody);
+                mailDropPath = WriteMailDrop(locationCode, departmentCode, subject, recipients, mailBody);
 
                 BatchLogger.Log(batchId, BatchName, request.RunDate, locationCode, department.ImpactLevel, request.ShiftList, "MAILDROP", "COMPLETED", "Mail drop created: " + mailDropPath);
             }
@@ -1036,6 +1013,28 @@ namespace ATTENDANCE_AUTOMAILER
             {
                 BatchLogger.Log(batchId, BatchName, request.RunDate, locationCode, department.ImpactLevel, request.ShiftList, "MAILDROP", "FAILED", "Mail drop creation failed for department " + departmentCode, ex.Message, ex.ToString());
             }
+
+            if (request.NoMail)
+            {
+                BatchLogger.Log(batchId, BatchName, request.RunDate, locationCode, department.ImpactLevel, request.ShiftList, "MAIL", "SKIPPED", "Mail skipped for department " + departmentCode + " because --noMail was passed. Files kept on disk: attachment " + DescribePath(savedWorkbookPath) + ", mail drop " + DescribePath(mailDropPath));
+                return;
+            }
+
+            try
+            {
+                SendMail(subject, mailBody, recipients, workbook);
+
+                BatchLogger.Log(batchId, BatchName, request.RunDate, locationCode, department.ImpactLevel, request.ShiftList, "MAIL", "COMPLETED", "Mail accepted by SMTP server for department " + departmentCode + " to " + string.Join(";", recipients.ToArray()) + ". Files kept on disk: attachment " + DescribePath(savedWorkbookPath) + ", mail drop " + DescribePath(mailDropPath));
+            }
+            catch (Exception ex)
+            {
+                BatchLogger.Log(batchId, BatchName, request.RunDate, locationCode, department.ImpactLevel, request.ShiftList, "MAIL", "FAILED", "Mail send failed for department " + departmentCode + ". Files on disk: attachment " + DescribePath(savedWorkbookPath) + ", mail drop " + DescribePath(mailDropPath), ex.Message, ex.ToString());
+            }
+        }
+
+        private static string DescribePath(string path)
+        {
+            return string.IsNullOrWhiteSpace(path) ? "NOT WRITTEN" : path;
         }
 
         private static bool IsDepartmentRow(StageRecord record, string departmentCode)
@@ -1294,6 +1293,7 @@ namespace ATTENDANCE_AUTOMAILER
                     smtp.Host = SmtpHost;
                     smtp.Port = SmtpPort;
                     smtp.EnableSsl = SmtpEnableSsl;
+                    smtp.Timeout = SmtpTimeout;
                     smtp.DeliveryMethod = SmtpDeliveryMethod.Network;
                     smtp.Send(message);
                 }
