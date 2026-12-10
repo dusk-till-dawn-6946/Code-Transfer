@@ -1,1 +1,524 @@
-{"version": "2", "project_name": "attendance_automailer", "salt": "CfB339kKObgdYo0vIKFPNQ==", "password_hash": "tuIf8y58qOYpW7T/AeiiwVxnT+6u98xF1T0q6ZUd5aE=", "nonce": "hCowT9w8DXc3R8L8", "data": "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"}
+You are a senior .NET Framework 4.6 enterprise developer.
+
+Your task is to complete the remaining implementation of an existing C# batch application.
+
+========================================================
+CRITICAL RULES
+========================================================
+
+DO NOT:
+
+- Do not run the code.
+- Do not test any database operation.
+- Do not execute SQL.
+- Do not modify database objects.
+- Do not modify stored procedures.
+- Do not generate sample data.
+- Do not introduce Entity Framework.
+- Do not migrate providers.
+- Do not upgrade .NET Framework.
+- Do not convert architecture to async.
+- Do not redesign existing batch execution flow.
+- Do not change existing behavior unless explicitly mentioned below.
+
+ONLY:
+
+- Complete the implementation.
+- Preserve existing architecture.
+- Preserve existing code style.
+- Use existing packages.
+- Generate production-ready code.
+- Focus only on source code generation.
+
+========================================================
+PROJECT DETAILS
+========================================================
+
+Project Name:
+
+ATTENDANCE_AUTOMAILER
+
+Framework:
+
+.NET Framework 4.6
+
+Packages already installed:
+
+ClosedXML.Signed 0.95.4
+DocumentFormat.OpenXml 2.7.2
+
+Use ClosedXML for all Excel work.
+
+========================================================
+FILES THAT WILL BE PROVIDED
+========================================================
+
+You must read and use all of these:
+
+1. current_program.cs.txt
+2. program.cs.txt
+3. App.config
+4. packages.config
+5. Latest PRC_GENERATE_ATTENDANCE_AUTOMAIL_STAGE
+6. Sample .eml mail file
+7. ATT_AUTO_MAIL_BATCH_STAGE table structure
+8. T_BATCH_EXECUTION_LOG table structure
+
+========================================================
+ALREADY IMPLEMENTED
+========================================================
+
+Already completed:
+
+✅ Batch orchestration
+✅ Command-line argument parsing
+✅ Impact-level grouping
+✅ Parallel execution
+✅ Shift derivation
+✅ Oracle procedure execution
+✅ Stage table population
+✅ Batch logging
+✅ GetStageData()
+✅ GetBatchLocations()
+✅ GenerateLocationWorkbook() skeleton
+
+DO NOT rewrite these.
+
+Build on top of them.
+
+========================================================
+PARALLELISM RULE
+========================================================
+
+HIGH = 1
+
+MEDIUM = 3
+
+LOW = 5
+
+NULL / Others = 5
+
+Do not modify.
+
+========================================================
+SHIFT DERIVATION RULE
+========================================================
+
+05:00 - 05:30
+
+C|U
+
+13:00 - 13:30
+
+A|G|U
+
+21:00 - 21:30
+
+B|U
+
+Do not modify.
+
+========================================================
+STAGE TABLE RETRIEVAL
+========================================================
+
+Use:
+
+SELECT *
+FROM HRACE.ATT_AUTO_MAIL_BATCH_STAGE
+WHERE BATCH_ID = :batchId
+AND LOCATION_CODE = :locationCode
+
+Load data once.
+
+Then use LINQ in-memory.
+
+NEVER query per worksheet.
+
+NEVER query per report type.
+
+========================================================
+WORKBOOK GENERATION
+========================================================
+
+Generate:
+
+1 workbook per location.
+
+Output Folder:
+
+OUTPUT
+ └── ATTACHMENT
+      └── yyyyMMdd
+           └── LocationCode
+                └── ViolationReport_yyyyMMddHHmmss.xlsx
+
+========================================================
+SHEETS
+========================================================
+
+Sheet-1:
+
+Summary
+
+========================================================
+REPORT TYPE MAPPING
+========================================================
+
+MORE_THAN_12
+
+Worksheet:
+
+MoreThan12
+
+Pending:
+
+MoreThan12Pending
+
+Display:
+
+Overstay - High Concern
+
+--------------------------------------------------------
+
+MORE_THAN_12_LESS_THAN_9
+
+Worksheet:
+
+MoreThan9To12
+
+Pending:
+
+MoreThan9To12Pending
+
+Display:
+
+Overstay - Medium Concern
+
+--------------------------------------------------------
+
+CONTINUOUS_SHIFT_DUTY
+
+Worksheet:
+
+ContinuousDuty
+
+Pending:
+
+ContinuousDutyPending
+
+Display:
+
+Continuous Shift Duty
+
+--------------------------------------------------------
+
+CONSEQUTIVE_10_DAYS
+
+Worksheet:
+
+Consecutive10Days
+
+Pending:
+
+Consecutive10DaysPending
+
+Display:
+
+Consecutive 10 Day Attendance
+
+========================================================
+SHIFT WISE ATTENDANCE
+========================================================
+
+Report Type:
+
+SHIFT_WISE_ATTENDANCE
+
+DO NOT create one sheet.
+
+Create separate sheets:
+
+Shift_A
+Shift_B
+Shift_C
+Shift_G
+Shift_U
+
+Only if rows exist.
+
+========================================================
+EMPTY SHEETS
+========================================================
+
+If a report contains 0 rows:
+
+DO NOT create sheet.
+
+========================================================
+SUMMARY SHEET
+========================================================
+
+Professional summary.
+
+Columns:
+
+Report Name
+Count
+
+Example:
+
+Overstay - High Concern
+18
+
+Overstay - Medium Concern
+12
+
+Continuous Shift Duty
+5
+
+Consecutive 10 Day Attendance
+9
+
+Shift Wise Attendance - A
+42
+
+Shift Wise Attendance - B
+28
+
+Shift Wise Attendance - C
+31
+
+Shift Wise Attendance - G
+14
+
+Shift Wise Attendance - U
+7
+
+========================================================
+EXCEL FORMATTING
+========================================================
+
+Apply professional formatting:
+
+- Merged title
+- Location
+- Report Date
+- Generated Time
+- Bold heading
+- Blue header background
+- Auto filter
+- Freeze pane
+- Auto fit
+- Alternating row style
+
+========================================================
+MAIL RECIPIENT QUERY
+========================================================
+
+Always use:
+
+select
+ CTM_TYPE_CODE as PERSONAL_NUMBER,
+ CTM_TYPE_DESC AS MAIL_ID,
+ CTM_VALUE AS COMPANY_CODE,
+ CTM_SEQ AS DEPARTMENT_CODE,
+ CTM_MAP AS IMPACT_LEVEL
+from
+ hrace.t_cemp_type_master
+WHERE
+ CTM_TYPE = 'BATCH-ATNDNC-MAIL'
+ AND CTM_STATUS = 'A'
+
+IMPORTANT:
+
+Always consume:
+
+MAIL_ID
+COMPANY_CODE
+DEPARTMENT_CODE
+
+Never use CTM_TYPE_DESC directly in code.
+
+Never use CTM_SEQ directly in code.
+
+Only alias names.
+
+Future query changes must not affect code.
+
+========================================================
+MAIL GENERATION
+========================================================
+
+Same workbook attachment for all departments.
+
+Location:
+
+4800
+
+Single Workbook
+
+Every configured department receives the same attachment.
+
+========================================================
+MAIL PREVIEW
+========================================================
+
+Preview must be department-specific.
+
+Filter rows belonging to that department.
+
+For every report type:
+
+Show top 2-3 rows.
+
+If report type contains no rows:
+
+Do not render section.
+
+Use EML sample as design reference.
+
+Create dynamic HTML.
+
+Do not copy mail literally.
+
+========================================================
+MAIL SUBJECT
+========================================================
+
+Format:
+
+Attendance Violation Report - Location {LocationCode} - {RunDate}
+
+========================================================
+SMTP
+========================================================
+
+Use:
+
+Host = 144.0.11.253
+
+From = clm.support@tatasteel.com
+
+Use SMTP example from program.cs.txt
+
+========================================================
+NO MAIL MODE
+========================================================
+
+Support:
+
+--noMail
+
+Behavior:
+
+Workbook Generated
+
+Mail HTML Generated
+
+SMTP Skipped
+
+========================================================
+MAIL DROP FALLBACK
+========================================================
+
+If:
+
+--noMail
+
+OR
+
+SMTP Exception
+
+Then create:
+
+OUTPUT
+ └── MAILDROP
+      └── yyyyMMdd
+           └── LocationCode
+
+Create:
+
+MailBody_<DepartmentCode>_<Timestamp>.eml
+
+Store HTML body.
+
+Continue processing remaining departments.
+
+========================================================
+FAILURE HANDLING
+========================================================
+
+One mail failure must never stop another mail.
+
+One department failure must never stop another department.
+
+One location failure must never stop another location.
+
+Wrap mail processing independently.
+
+Wrap location processing independently.
+
+========================================================
+LOGGING
+========================================================
+
+Continue using:
+
+HRACE.T_BATCH_EXECUTION_LOG
+
+Add logs for:
+
+Workbook Generation Start
+
+Workbook Generation End
+
+Mail Start
+
+Mail Sent
+
+Mail Failed
+
+MailDrop Created
+
+========================================================
+IMPLEMENTATION ORDER
+========================================================
+
+1. Complete GetLocationConfigurations()
+
+2. Complete workbook generation
+
+3. Complete worksheet generation
+
+4. Complete summary sheet
+
+5. Complete shift worksheets
+
+6. Complete department mail query
+
+7. Complete mail body generation
+
+8. Complete SMTP sender
+
+9. Complete MailDrop writer
+
+10. Complete --noMail
+
+11. Integrate into Main()
+
+========================================================
+DELIVERABLE
+========================================================
+
+Return complete source code implementation.
+
+Do not return explanation only.
+
+Do not return pseudocode.
+
+Generate actual compilable C# code.
+
+Preserve existing code.
+
+Only add missing functionality.
