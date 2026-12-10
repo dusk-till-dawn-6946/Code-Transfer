@@ -54,15 +54,11 @@ FILES THAT WILL BE PROVIDED
 ========================================================
 
 You must read and use all of these:
-
-1. current_program.cs.txt
-2. program.cs.txt
+1. Mail helper cs file
+2. program.cs file
 3. App.config
 4. packages.config
-5. Latest PRC_GENERATE_ATTENDANCE_AUTOMAIL_STAGE
-6. Sample .eml mail file
-7. ATT_AUTO_MAIL_BATCH_STAGE table structure
-8. T_BATCH_EXECUTION_LOG table structure
+5. Latest PRC_GENERATE_ATTENDANCE_AUTOMAIL_STAGE, ATT_AUTO_MAIL_BATCH_STAGE table structure, T_BATCH_EXECUTION_LOG table structure, read these all from a single file latest sql-helper.txt. 
 
 ========================================================
 ALREADY IMPLEMENTED
@@ -107,6 +103,8 @@ SHIFT DERIVATION RULE
 05:00 - 05:30
 
 C|U
+
+-- in this case start date parameter which is passed inside the procedure should be previous date
 
 13:00 - 13:30
 
@@ -702,3 +700,1346 @@ CTM_TYPE_DESC
 inside business logic.
 
 Only consume aliases returned by query.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+commit;
+
+select * from hrace.att_auto_mail_batch_stage;
+
+
+-- execution log table for this batch
+CREATE TABLE HRACE.T_BATCH_EXECUTION_LOG
+(
+    LOG_ID              RAW(16) DEFAULT SYS_GUID() NOT NULL,
+
+    BATCH_ID            VARCHAR2(200),
+
+    BATCH_NAME          VARCHAR2(200),
+
+    RUN_DATE            DATE,
+
+    LOCATION_CODE       VARCHAR2(50),
+
+    IMPACT_LEVEL        VARCHAR2(100),
+
+    SHIFT_LIST          VARCHAR2(100),
+
+    STEP_NAME           VARCHAR2(200),
+
+    STATUS              VARCHAR2(50),
+
+    MESSAGE             VARCHAR2(2000),
+
+    ERROR_MESSAGE       VARCHAR2(2000),
+
+    STACK_TRACE         VARCHAR2(4000),
+
+    START_TIME          DATE,
+
+    END_TIME            DATE,
+
+    DURATION_SECONDS    NUMBER(18,2),
+
+    CREATED_BY          VARCHAR2(100),
+
+    CREATED_DATE        DATE DEFAULT SYSDATE,
+
+    CONSTRAINT PK_BATCH_EXECUTION_LOG
+        PRIMARY KEY (LOG_ID)
+);
+
+
+-- intermediate table for report fetching
+
+create table hrace.att_auto_mail_batch_stage (
+    batch_id varchar2(100),
+    location_code varchar2(100),
+    
+    safety_pass_no varchar2(100),
+    worker_name varchar2(100),
+    nature_of_work varchar2(100),
+    shift varchar2(20),
+    
+    vendor_code varchar2(100),
+    vendor_name varchar2(100),
+    
+    ca_co_name varchar2(100),
+    work_order_no varchar2(100),
+    department varchar2(100),
+    
+    in_time varchar2(100),
+    out_time varchar2(100),
+    total_hours varchar2(100),
+    total_days varchar2(100),
+    
+    attendance_day varchar2(100),
+    start_date varchar2(100),
+    end_date varchar2(100),
+    
+    status varchar2(100),
+    remarks varchar2(100),
+    
+    report_type varchar2(100),
+    pending_only char(1),
+    
+    created_on date default sysdate,
+    created_by varchar2(100),
+    modified_on date,
+    modified_by varchar2(100)
+    
+);
+
+
+
+-- main batch procedure
+create or replace procedure hrace.PRC_GENERATE_ATTENDANCE_AUTOMAIL_STAGE(
+    P_BATCH_ID      IN VARCHAR2
+    , P_LOCATIONCODE  IN VARCHAR2
+    , P_STARTDATE     IN VARCHAR2
+    , P_DEPT_CODES    IN VARCHAR2
+    , P_CUTOFF_HOUR   IN NUMBER
+    , P_GAP_HOURS     IN NUMBER
+    , P_SHIFT_LIST    IN VARCHAR2
+) AS
+BEGIN
+    DELETE FROM 
+        HRACE.att_auto_mail_batch_stage
+    WHERE 
+        BATCH_ID = P_BATCH_ID
+        AND LOCATION_CODE = P_LOCATIONCODE;
+
+    
+    insert into hrace.att_auto_mail_batch_stage(
+        BATCH_ID, LOCATION_CODE, SAFETY_PASS_NO, WORKER_NAME, 
+        NATURE_OF_WORK, SHIFT, VENDOR_CODE, VENDOR_NAME, CA_CO_NAME, 
+        DEPARTMENT, WORK_ORDER_NO, IN_TIME, OUT_TIME, TOTAL_HOURS, 
+        TOTAL_DAYS, ATTENDANCE_DAY, START_DATE, END_DATE, STATUS, REMARKS, REPORT_TYPE, PENDING_ONLY
+    )    
+    with punch_dates as (
+        select distinct
+            a.cpd_person_no,
+            trunc(a.cpd_punch_date) AS work_date
+        from
+            hrace.t_card_punchdata   a
+            JOIN hrace.t_cemp_details  ced 
+                ON ced.ced_safety_pass_no = a.cpd_person_no
+                and ced.ced_sp_enabled IN ('Y', 'N')
+                and ced.ced_company_code = P_LOCATIONCODE
+        where
+            a.cpd_inout_flag = 'I'
+            and trunc(a.cpd_punch_date) BETWEEN TO_DATE(P_STARTDATE, 'DD-MM-YYYY') - 29 AND TO_DATE(P_STARTDATE, 'DD-MM-YYYY')
+            and (
+                P_DEPT_CODES is null
+                or ced.ced_dept_code IN (
+                    SELECT TRIM(REGEXP_SUBSTR(P_DEPT_CODES, '[^|]+', 1, LEVEL))
+                    FROM dual
+                    CONNECT BY REGEXP_SUBSTR(P_DEPT_CODES, '[^|]+', 1, LEVEL) IS NOT NULL
+                )
+            )
+                                          
+    ), marked as (
+        SELECT
+            cpd_person_no,
+            work_date,
+            CASE
+                WHEN LAG(work_date) OVER(
+                    PARTITION BY cpd_person_no
+                    ORDER BY
+                        work_date
+                ) = work_date - 1 THEN
+                    0
+                ELSE
+                    1
+            END AS is_break
+        FROM
+            punch_dates
+    ), grp as (
+        SELECT
+            cpd_person_no,
+            work_date,
+            SUM(is_break) OVER(
+                PARTITION BY cpd_person_no
+                ORDER BY
+                    work_date
+            ) AS grp
+        FROM
+            marked
+    ), streaks as (
+        SELECT
+            cpd_person_no,
+            MIN(work_date) AS start_date,
+            MAX(work_date) AS end_date,
+            COUNT(*) AS consecutive_days
+        FROM
+            grp
+        GROUP BY
+            cpd_person_no,
+            grp
+    ), valid_10_days_streaks as (
+        SELECT
+            *
+        FROM
+            streaks
+        WHERE
+            consecutive_days >= 10
+            AND end_date = TO_DATE(P_STARTDATE, 'DD-MM-YYYY')
+    ), base as (
+        SELECT
+            ced.ced_company_code   AS company_code,
+            ced.ced_dept_code      AS dept_code,
+            ced.ced_vendor_code    AS vendor_code,
+            a.cpd_card_no,
+            a.cpd_person_no,
+            ced.ced_firstname
+            || ' '
+            || ced.ced_lastname AS worker_name,
+            a.cpd_inout_flag       AS inout_flag,
+            CAST(trunc(a.cpd_punch_date) +(a.cpd_punch_time - trunc(a.cpd_punch_time)) AS TIMESTAMP) AS punch_ts,
+            CAST(trunc(CAST(trunc(a.cpd_punch_date) +(a.cpd_punch_time - trunc(a.cpd_punch_time)) AS TIMESTAMP) - numtodsinterval(P_CUTOFF_HOUR, 'HOUR'
+            )) AS DATE) AS att_day
+        FROM
+            hrace.t_card_punchdata   a
+            JOIN hrace.t_cemp_details     ced ON ced.ced_safety_pass_no = a.cpd_person_no
+        WHERE
+            ced.ced_company_code = P_LOCATIONCODE
+            AND ced.ced_sp_enabled IN (
+                'Y'
+            )
+            AND a.cpd_inout_flag IN (
+                'I',
+                'O'
+            )
+            AND a.cpd_punch_date >= TO_DATE(P_STARTDATE, 'DD-MM-YYYY')
+            AND a.cpd_punch_date < TO_DATE(P_STARTDATE, 'DD-MM-YYYY') + 2
+            and (
+                P_DEPT_CODES is null
+                or ced.ced_dept_code IN (
+                    SELECT TRIM(REGEXP_SUBSTR(P_DEPT_CODES, '[^|]+', 1, LEVEL))
+                    FROM dual
+                    CONNECT BY REGEXP_SUBSTR(P_DEPT_CODES, '[^|]+', 1, LEVEL) IS NOT NULL
+                )
+            )
+    ), day_ev AS (
+        SELECT
+            *
+        FROM
+            base
+        WHERE
+            att_day IN (
+                TO_DATE(P_STARTDATE, 'DD-MM-YYYY'),
+                TO_DATE(P_STARTDATE, 'DD-MM-YYYY') + 1
+            )
+    ), day_ev_uniq as (
+        SELECT
+            company_code,
+            dept_code,
+            vendor_code,
+            cpd_card_no,
+            cpd_person_no,
+            worker_name,
+            att_day,
+            inout_flag,
+            punch_ts
+        FROM
+            (
+                SELECT
+                    d.*,
+                    ROW_NUMBER() OVER(
+                        PARTITION BY company_code, dept_code, vendor_code, cpd_card_no, cpd_person_no, att_day, inout_flag, punch_ts
+                        ORDER BY
+                            punch_ts
+                    ) rn
+                FROM
+                    day_ev d
+            )
+        WHERE
+            rn = 1
+    ), segments as (
+        SELECT
+            m_company_code    AS company_code,
+            m_dept_code       AS dept_code,
+            m_vendor_code     AS vendor_code,
+            m_cpd_card_no     AS cpd_card_no,
+            m_cpd_person_no   AS cpd_person_no,
+            m_worker_name     AS worker_name,
+            m_att_day         AS attendance_day,
+            m_seq_no          AS seq_no,
+            m_in_ts           AS in_ts,
+            m_out_ts          AS out_ts,
+            round((CAST(nvl(m_out_ts, systimestamp) AS DATE) - CAST(m_in_ts AS DATE)) * 24 * 60) AS worked_minutes,
+            CASE
+                WHEN m_out_ts IS NULL THEN
+                    'OPEN'
+                ELSE
+                    'CLOSED'
+            END AS work_status
+        FROM
+            (
+                SELECT
+                    *
+                FROM
+                    day_ev_uniq MATCH_RECOGNIZE (
+                        PARTITION BY company_code,
+                                     dept_code,
+                                     vendor_code,
+                                     cpd_card_no,
+                                     cpd_person_no,
+                                     att_day
+                        ORDER BY punch_ts
+                        MEASURES
+                            FIRST(i.company_code) AS m_company_code,
+                            FIRST(i.dept_code) AS m_dept_code,
+                            FIRST(i.vendor_code) AS m_vendor_code,
+                            FIRST(i.cpd_card_no) AS m_cpd_card_no,
+                            FIRST(i.cpd_person_no) AS m_cpd_person_no,
+                            FIRST(i.worker_name) AS m_worker_name,
+                            FIRST(i.att_day) AS m_att_day,
+                            match_number() AS m_seq_no,
+                            FIRST(i.punch_ts) AS m_in_ts,
+                            LAST(o.punch_ts) AS m_out_ts
+                        ONE ROW PER MATCH
+                        AFTER MATCH SKIP PAST LAST ROW
+                    PATTERN ( i ( s | o ) * ) DEFINE
+                        i AS i.inout_flag = 'I',
+                        s AS s.inout_flag = 'I'
+                             AND s.punch_ts < FIRST(i.punch_ts) + numtodsinterval(P_GAP_HOURS, 'HOUR'),
+                        o AS o.inout_flag = 'O'
+                    )
+            )
+    ), segments_w_next as (
+        SELECT
+            s.*,
+            LEAD(s.in_ts) OVER(
+                PARTITION BY s.company_code, s.dept_code, s.vendor_code, s.cpd_card_no, s.cpd_person_no
+                ORDER BY
+                    s.attendance_day, s.seq_no
+            ) AS next_in_ts,
+            LEAD(s.out_ts) OVER(
+                PARTITION BY s.company_code, s.dept_code, s.vendor_code, s.cpd_card_no, s.cpd_person_no
+                ORDER BY
+                    s.attendance_day, s.seq_no
+            ) AS next_out_ts,
+            LEAD(s.worked_minutes) OVER(
+                PARTITION BY s.company_code, s.dept_code, s.vendor_code, s.cpd_card_no, s.cpd_person_no
+                ORDER BY
+                    s.attendance_day, s.seq_no
+            ) AS next_worked_minutes,
+            COUNT(*) OVER(
+                PARTITION BY s.company_code, s.dept_code, s.vendor_code, s.cpd_card_no, s.cpd_person_no
+            ) AS seg_count
+        FROM
+            segments s
+    ), next_day_cutoff_check as (
+        SELECT
+            sw.*,
+            ( CAST(sw.attendance_day + 1 AS TIMESTAMP) + numtodsinterval(P_CUTOFF_HOUR, 'HOUR') ) AS next_day_cutoff_ts,
+            (
+                SELECT
+                    MIN(b.punch_ts)
+                FROM
+                    base b
+                WHERE
+                    b.company_code = sw.company_code
+                    AND b.cpd_card_no = sw.cpd_card_no
+                    AND b.cpd_person_no = sw.cpd_person_no
+                    AND b.inout_flag = 'I'
+                    AND b.punch_ts >= ( CAST(sw.attendance_day + 1 AS TIMESTAMP) + numtodsinterval(P_CUTOFF_HOUR, 'HOUR') )
+            ) AS first_in_after_cutoff_ts,
+            (
+                SELECT
+                    MIN(b2.punch_ts)
+                FROM
+                    base b2
+                WHERE
+                    b2.company_code = sw.company_code
+                    AND b2.cpd_card_no = sw.cpd_card_no
+                    AND b2.cpd_person_no = sw.cpd_person_no
+                    AND b2.inout_flag = 'O'
+                    AND b2.punch_ts >= ( CAST(sw.attendance_day + 1 AS TIMESTAMP) + numtodsinterval(P_CUTOFF_HOUR, 'HOUR') )
+                    AND b2.punch_ts < nvl((
+                        SELECT
+                            MIN(b3.punch_ts)
+                        FROM
+                            base b3
+                        WHERE
+                            b3.company_code = sw.company_code
+                            AND b3.cpd_card_no = sw.cpd_card_no
+                            AND b3.cpd_person_no = sw.cpd_person_no
+                            AND b3.inout_flag = 'I'
+                            AND b3.punch_ts >=(CAST(sw.attendance_day + 1 AS TIMESTAMP) + numtodsinterval(P_CUTOFF_HOUR, 'HOUR'))
+                    ),(CAST(sw.attendance_day + 2 AS TIMESTAMP) + numtodsinterval(P_CUTOFF_HOUR, 'HOUR')))
+            ) AS fallback_next_out_ts,
+            CASE
+                WHEN sw.next_out_ts IS NULL THEN
+                    'N'
+                WHEN EXISTS (
+                    SELECT
+                        1
+                    FROM
+                        base b
+                    WHERE
+                        b.company_code = sw.company_code
+                        AND b.cpd_card_no = sw.cpd_card_no
+                        AND b.cpd_person_no = sw.cpd_person_no
+                        AND b.inout_flag = 'I'
+                        AND b.punch_ts >= ( CAST(sw.attendance_day + 1 AS TIMESTAMP) + numtodsinterval(P_CUTOFF_HOUR, 'HOUR') )
+                        AND b.punch_ts < sw.next_out_ts
+                ) THEN
+                    'Y'
+                ELSE
+                    'N'
+            END AS has_in_after_cutoff_before_next_out
+        FROM
+            segments_w_next sw
+    ), merge_marks as (
+        SELECT
+            ncc.*,
+            CASE
+                WHEN ncc.work_status = 'CLOSED'
+                     AND ncc.seg_count > 1
+                     AND ncc.next_in_ts IS NOT NULL
+                     AND ncc.next_out_ts IS NOT NULL
+                     AND ncc.next_worked_minutes < 4 * 60 THEN
+                    'Y'
+                ELSE
+                    'N'
+            END AS merge_with_next,
+            CASE
+                WHEN ncc.work_status = 'OPEN'
+                     AND ncc.seg_count > 1
+                     AND ncc.next_in_ts IS NOT NULL
+                     AND ncc.next_out_ts IS NULL THEN
+                    'Y'
+                ELSE
+                    'N'
+            END AS merge_both_open
+        FROM
+            next_day_cutoff_check ncc
+    ), retro_close as (
+        SELECT
+            mm.*,
+            CASE
+                WHEN mm.work_status = 'OPEN'
+                     AND ( ( mm.next_out_ts IS NOT NULL
+                             AND mm.has_in_after_cutoff_before_next_out = 'N' )
+                           OR ( mm.next_out_ts IS NULL
+                                AND mm.fallback_next_out_ts IS NOT NULL ) ) THEN
+                    'Y'
+                ELSE
+                    'N'
+            END AS retro_close_with_next
+        FROM
+            merge_marks mm
+    ), pair_suppression as (
+        SELECT
+            rc.*,
+            LAG(merge_with_next) OVER(
+                PARTITION BY rc.company_code, rc.dept_code, rc.vendor_code, rc.cpd_card_no, rc.cpd_person_no
+                ORDER BY
+                    rc.attendance_day, rc.seq_no
+            ) AS prev_merge_with_next,
+            LAG(retro_close_with_next) OVER(
+                PARTITION BY rc.company_code, rc.dept_code, rc.vendor_code, rc.cpd_card_no, rc.cpd_person_no
+                ORDER BY
+                    rc.attendance_day, rc.seq_no
+            ) AS prev_retro_close_with_next,
+            LAG(merge_both_open) OVER(
+                PARTITION BY rc.company_code, rc.dept_code, rc.vendor_code, rc.cpd_card_no, rc.cpd_person_no
+                ORDER BY
+                    rc.attendance_day, rc.seq_no
+            ) AS prev_merge_both_open
+        FROM
+            retro_close rc
+    ), display_rows as (
+        SELECT
+            ps.*,
+            coalesce(ps.next_out_ts, ps.fallback_next_out_ts) AS out_to_use,
+            CASE
+                WHEN ps.merge_with_next = 'Y'       THEN
+                    ps.worked_minutes + nvl(ps.next_worked_minutes, 0)
+                WHEN ps.retro_close_with_next = 'Y' THEN
+                    round((CAST(coalesce(ps.next_out_ts, ps.fallback_next_out_ts) AS DATE) - CAST(ps.in_ts AS DATE)) * 24 * 60)
+                WHEN ps.merge_both_open = 'Y'       THEN
+                    round((CAST(systimestamp AS DATE) - CAST(ps.in_ts AS DATE)) * 24 * 60)
+                ELSE
+                    ps.worked_minutes
+            END AS display_minutes,
+            CASE
+                WHEN ps.retro_close_with_next = 'Y' THEN
+                    coalesce(ps.next_out_ts, ps.fallback_next_out_ts)
+                WHEN ps.merge_with_next = 'Y' THEN
+                    ps.next_out_ts
+                WHEN ps.merge_both_open = 'Y' THEN
+                    NULL
+                ELSE
+                    ps.out_ts
+            END AS out_ts_display,
+            ps.in_ts AS in_ts_display,
+            CASE
+                WHEN ps.retro_close_with_next = 'Y' THEN
+                    'CLOSED'
+                ELSE
+                    ps.work_status
+            END AS display_work_status,
+            CASE
+                WHEN nvl(ps.prev_merge_with_next, 'N') = 'Y'
+                     OR nvl(ps.prev_retro_close_with_next, 'N') = 'Y'
+                     OR nvl(ps.prev_merge_both_open, 'N') = 'Y' THEN
+                    'Y'
+                ELSE
+                    'N'
+            END AS suppress_row
+        FROM
+            pair_suppression ps
+    ), final_attd as (
+    SELECT
+            company_code,
+            dept_code,
+            vendor_code,
+            cpd_card_no,
+            cpd_person_no,
+            worker_name,
+            attendance_day,
+            seq_no,
+            in_ts,
+            out_ts,
+            in_ts_display         AS in_ts_resolved,
+            out_ts_display        AS out_ts_resolved,
+            display_minutes,
+            round(display_minutes / 60, 2) AS display_hours,
+            lpad(floor(display_minutes / 60), 4, '0')
+            || ':'
+            || lpad(mod(display_minutes, 60), 2, '0') AS display_hhmm,
+            CASE
+                WHEN display_minutes >= 12 * 60 THEN
+                    '>=12 hrs'
+                WHEN display_minutes >= 9 * 60 THEN
+                    '09-12 hrs'
+                ELSE
+                    '<9 hrs'
+            END AS display_bucket,
+            display_work_status   AS work_status,
+            merge_with_next,
+            merge_both_open,
+            retro_close_with_next,
+            seg_count,
+            has_in_after_cutoff_before_next_out,
+            next_day_cutoff_ts,
+            first_in_after_cutoff_ts,
+            out_to_use,
+            CASE
+                WHEN TO_CHAR(in_ts_display, 'HH24:MI') BETWEEN '05:00' AND '07:00' THEN
+                    'A'
+                WHEN TO_CHAR(in_ts_display, 'HH24:MI') BETWEEN '13:00' AND '15:00' THEN
+                    'B'
+                WHEN TO_CHAR(in_ts_display, 'HH24:MI') BETWEEN '21:00' AND '23:00' THEN
+                    'C'
+                WHEN TO_CHAR(in_ts_display, 'HH24:MI') BETWEEN '07:01' AND '10:00' THEN
+                    'G'
+                ELSE
+                    'U'
+            END AS shift_category
+        FROM
+            display_rows
+        WHERE
+            suppress_row = 'N'
+            AND attendance_day = TO_DATE(P_STARTDATE, 'DD-MM-YYYY')
+    ), one_shift_per_day as (
+        SELECT
+            company_code,
+            dept_code,
+            vendor_code,
+            cpd_card_no,
+            cpd_person_no,
+            attendance_day
+        FROM
+            (
+                SELECT
+                    company_code,
+                    dept_code,
+                    vendor_code,
+                    cpd_card_no,
+                    cpd_person_no,
+                    attendance_day,
+                    COUNT(DISTINCT shift_category) AS shift_cnt
+                FROM
+                    final_attd
+                GROUP BY
+                    company_code,
+                    dept_code,
+                    vendor_code,
+                    cpd_card_no,
+                    cpd_person_no,
+                    attendance_day
+            )
+        WHERE
+            shift_cnt = 1
+    ), worker_daily as (
+        SELECT
+            company_code,
+            dept_code,
+            vendor_code,
+            cpd_card_no,
+            cpd_person_no,
+            worker_name,
+            attendance_day AS work_date,
+            COUNT(*) AS shifts_attempted,
+            COUNT(out_ts_resolved) AS shifts_with_out
+        FROM
+            final_attd
+        GROUP BY
+            company_code,
+            dept_code,
+            vendor_code,
+            cpd_card_no,
+            cpd_person_no,
+            worker_name,
+            attendance_day
+        HAVING
+            COUNT(*) > 1
+    ), inside_premises_more_than_12_hours as (
+        SELECT
+            a.company_code             AS location_code,
+            a.cpd_person_no            AS safety_pass_no,
+            a.worker_name,
+            (
+                SELECT
+                    vmd_nature_of_work
+                FROM
+                    hrace.t_vendor_misc_details
+                WHERE
+                    vmd_vendor_code = nvl(cgp_vendor_code, a.vendor_code)
+                    AND vmd_comp_code = P_LOCATIONCODE
+            ) AS nature_of_work,
+            a.shift_category           AS shift,
+            nvl(cgp_vendor_code, a.vendor_code) AS vendor_code,
+            (
+                SELECT
+                    vdt_vendor_name
+                FROM
+                    hrace.t_vendor_details
+                WHERE
+                    vdt_company_code = P_LOCATIONCODE
+                    AND vdt_vendor_code = nvl(cgp_vendor_code, a.vendor_code)
+            ) AS vendor_name,
+            ca_names.owner_and_admin   AS ca_co_name,
+            (
+                SELECT
+                    cdp_dept_code
+                    || '-'
+                    || cdp_dept_name
+                FROM
+                    hrace.t_cnt_dept_master
+                WHERE
+                    cdp_comp_code = P_LOCATIONCODE
+                    AND cdp_dept_code = a.dept_code
+            ) AS department,
+            cgp.cgp_wo_number          AS work_order_no,
+            TO_CHAR(a.in_ts_resolved, 'HH24:MI') AS in_time,
+            TO_CHAR(a.out_ts_resolved, 'HH24:MI') AS out_time,
+            a.display_hhmm             AS total_hours,
+            '' AS total_days,
+            TO_CHAR(a.attendance_day, 'DD-MM-YYYY') AS attendance_day,
+            TO_CHAR(a.in_ts_resolved,'DD-MM-YYYY HH24:MI:SS') AS start_date,
+            TO_CHAR(a.out_ts_resolved,'DD-MM-YYYY HH24:MI:SS') AS end_date,
+            CASE
+                WHEN EXISTS (
+                    SELECT
+                        1
+                    FROM
+                        hrace.t_cemp_violation_action v
+                    WHERE
+                        v.cva_safno = a.cpd_person_no
+                        AND v.cva_atd_date = a.attendance_day
+                        AND v.cva_violation_type = 'VIOTYPE1'
+                        AND v.cva_loc_code = P_LOCATIONCODE
+                ) THEN
+                    'Completed'
+                ELSE
+                    'Pending'
+            END AS status,
+            (
+                SELECT
+                    cva_remarks_tk_details
+                FROM
+                    hrace.t_cemp_violation_action v
+                WHERE
+                    v.cva_safno = a.cpd_person_no
+                    AND v.cva_atd_date = a.attendance_day
+                    AND v.cva_violation_type = 'VIOTYPE1'
+                    AND v.cva_loc_code = P_LOCATIONCODE
+            ) AS remarks
+    FROM
+        final_attd          a
+        JOIN one_shift_per_day   os ON os.company_code = a.company_code
+                                     AND os.dept_code = a.dept_code
+                                     AND os.vendor_code = a.vendor_code
+                                     AND os.cpd_person_no = a.cpd_person_no
+                                     AND os.attendance_day = a.attendance_day OUTER APPLY (
+            SELECT
+                g.*
+            FROM
+                hrace.t_cemp_gatepass g
+            WHERE
+                g.cgp_comp_code = P_LOCATIONCODE
+                AND g.cgp_safety_pass_no = a.cpd_person_no
+            ORDER BY
+                nvl(g.cgp_release_dt, g.cgp_gp_issued_on) DESC
+            FETCH FIRST 1 ROW ONLY
+        ) cgp
+        LEFT JOIN (
+            SELECT DISTINCT
+                w.wod_comp_code,
+                w.wod_wo_number,
+                LISTAGG(e.ema_ename, ' and ') WITHIN GROUP(
+                    ORDER BY
+                        e.ema_ename
+                ) AS owner_and_admin
+            FROM
+                hrace.t_workorder_details   w
+                JOIN hrace.v_empl_all            e ON e.ema_perno IN (
+                    w.wod_cont_owner,
+                    w.wod_cont_admin
+                )
+            WHERE
+                w.wod_comp_code = P_LOCATIONCODE
+            GROUP BY
+                w.wod_comp_code,
+                w.wod_wo_number
+        ) ca_names ON ca_names.wod_comp_code = P_LOCATIONCODE
+                      AND ca_names.wod_wo_number = cgp.cgp_wo_number
+    WHERE
+        a.display_minutes >= 720
+        
+    ), inside_premises_more_than_12_hours_pending_by_tk as (
+        select 
+            *
+        from 
+            inside_premises_more_than_12_hours x
+        where
+            not exists (
+                select
+                    1
+                from
+                    hrace.t_cemp_violation_action v
+                where
+                    v.cva_safno = x.safety_pass_no
+                    and trunc(v.cva_atd_date) = to_date(x.attendance_day, 'DD-MM-YYYY')
+                    and v.cva_violation_type = 'VIOTYPE1'
+                    and v.cva_loc_code = P_LOCATIONCODE
+            )
+    ), inside_premises_more_than_12_and_less_than_9_hours as (
+        SELECT
+            a.company_code             AS location_code,
+            a.cpd_person_no            AS safety_pass_no,
+            a.worker_name,
+            (
+                SELECT
+                    vmd_nature_of_work
+                FROM
+                    hrace.t_vendor_misc_details
+                WHERE
+                    vmd_vendor_code = nvl(cgp_vendor_code, a.vendor_code)
+                    AND vmd_comp_code = P_LOCATIONCODE
+            ) AS nature_of_work,
+            a.shift_category           AS shift,
+            nvl(cgp_vendor_code, a.vendor_code) AS vendor_code,
+            (
+                SELECT
+                    vdt_vendor_name
+                FROM
+                    hrace.t_vendor_details
+                WHERE
+                    vdt_company_code = P_LOCATIONCODE
+                    AND vdt_vendor_code = nvl(cgp_vendor_code, a.vendor_code)
+            ) AS vendor_name,
+            ca_names.owner_and_admin   AS ca_co_name,
+            (
+                SELECT
+                    cdp_dept_code
+                    || '-'
+                    || cdp_dept_name
+                FROM
+                    hrace.t_cnt_dept_master
+                WHERE
+                    cdp_comp_code = P_LOCATIONCODE
+                    AND cdp_dept_code = a.dept_code
+            ) AS department,
+            cgp.cgp_wo_number          AS work_order_no,
+            TO_CHAR(a.in_ts_resolved, 'HH24:MI') AS in_time,
+            TO_CHAR(a.out_ts_resolved, 'HH24:MI') AS out_time,
+            a.display_hhmm             AS total_hours,
+            '' AS total_days,
+            TO_CHAR(a.attendance_day, 'DD-MM-YYYY') AS attendance_day,
+            TO_CHAR(a.in_ts_resolved,'DD-MM-YYYY HH24:MI:SS') AS start_date,
+            TO_CHAR(a.out_ts_resolved,'DD-MM-YYYY HH24:MI:SS') AS end_date,
+            CASE
+                WHEN EXISTS (
+                    SELECT
+                        1
+                    FROM
+                        hrace.t_cemp_violation_action v
+                    WHERE
+                        v.cva_safno = a.cpd_person_no
+                        AND v.cva_atd_date = a.attendance_day
+                        AND v.cva_violation_type = 'VIOTYPE4'
+                        AND v.cva_loc_code = P_LOCATIONCODE
+                ) THEN
+                    'Completed'
+                ELSE
+                    'Pending'
+            END AS status,
+            (
+                SELECT
+                    cva_remarks_tk_details
+                FROM
+                    hrace.t_cemp_violation_action v
+                WHERE
+                    v.cva_safno = a.cpd_person_no
+                    AND v.cva_atd_date = a.attendance_day
+                    AND v.cva_violation_type = 'VIOTYPE4'
+                    AND v.cva_loc_code = P_LOCATIONCODE
+            ) AS remarks
+        FROM
+            final_attd          a
+            JOIN one_shift_per_day   os ON os.company_code = a.company_code
+                                     AND os.dept_code = a.dept_code
+                                     AND os.vendor_code = a.vendor_code
+                                     AND os.cpd_person_no = a.cpd_person_no
+                                     AND os.attendance_day = a.attendance_day OUTER APPLY (
+                SELECT
+                    g.*
+                FROM
+                    hrace.t_cemp_gatepass g
+                WHERE
+                    g.cgp_comp_code = P_LOCATIONCODE
+                    AND g.cgp_safety_pass_no = a.cpd_person_no
+                ORDER BY
+                    nvl(g.cgp_release_dt, g.cgp_gp_issued_on) DESC
+                FETCH FIRST 1 ROW ONLY
+            ) cgp
+            LEFT JOIN (
+                SELECT DISTINCT
+                    w.wod_comp_code,
+                    w.wod_wo_number,
+                    LISTAGG(e.ema_ename, ' and ') WITHIN GROUP(
+                        ORDER BY
+                            e.ema_ename
+                    ) AS owner_and_admin
+                FROM
+                    hrace.t_workorder_details   w
+                    JOIN hrace.v_empl_all            e ON e.ema_perno IN (
+                        w.wod_cont_owner,
+                        w.wod_cont_admin
+                    )
+                WHERE
+                    w.wod_comp_code = P_LOCATIONCODE
+                GROUP BY
+                    w.wod_comp_code,
+                    w.wod_wo_number
+            ) ca_names ON ca_names.wod_comp_code = P_LOCATIONCODE
+                          AND ca_names.wod_wo_number = cgp.cgp_wo_number
+        where
+            a.display_minutes >= 540
+            AND a.display_minutes < 720
+    ), inside_premises_more_than_12_and_less_than_9_hours_pending_by_tk as (
+        select 
+            *
+        from
+            inside_premises_more_than_12_and_less_than_9_hours x
+        where
+            not exists (
+                select 
+                    1
+                from
+                    hrace.t_cemp_violation_action v
+                where
+                    v.cva_violation_type = 'VIOTYPE4'
+                    and v.cva_loc_code = P_LOCATIONCODE
+                    and v.cva_safno = x.safety_pass_no
+                    and trunc(v.cva_atd_date) = to_date(x.attendance_day, 'DD-MM-YYYY')
+            )
+    ), continuous_shift_duty as (
+        SELECT
+            a.company_code             AS location_code,
+            a.cpd_person_no            AS safety_pass_no,
+            a.worker_name,
+            (
+                SELECT
+                    vmd_nature_of_work
+                FROM
+                    hrace.t_vendor_misc_details
+                WHERE
+                    vmd_vendor_code = nvl(cgp_vendor_code, a.vendor_code)
+                    AND vmd_comp_code = P_LOCATIONCODE
+            ) AS nature_of_work,
+            a.shift_category           AS shift,
+            nvl(cgp_vendor_code, a.vendor_code) AS vendor_code,
+            (
+                SELECT
+                    vdt_vendor_name
+                FROM
+                    hrace.t_vendor_details
+                WHERE
+                    vdt_company_code = P_LOCATIONCODE
+                    AND vdt_vendor_code = nvl(cgp_vendor_code, a.vendor_code)
+            ) AS vendor_name,
+            ca_names.owner_and_admin   AS ca_co_name,
+            (
+                SELECT
+                    cdp_dept_code
+                    || '-'
+                    || cdp_dept_name
+                FROM
+                    hrace.t_cnt_dept_master
+                WHERE
+                    cdp_comp_code = P_LOCATIONCODE
+                    AND cdp_dept_code = a.dept_code
+            ) AS department,
+            cgp.cgp_wo_number          AS work_order_no,
+            TO_CHAR(a.in_ts_resolved, 'HH24:MI') AS in_time,
+            TO_CHAR(a.out_ts_resolved, 'HH24:MI') AS out_time,
+            a.display_hhmm             AS total_hours,
+            '' AS total_days,
+            TO_CHAR(a.attendance_day, 'DD-MM-YYYY') AS attendance_day,
+            TO_CHAR(a.in_ts_resolved,'DD-MM-YYYY HH24:MI:SS') AS start_date,
+            TO_CHAR(a.out_ts_resolved,'DD-MM-YYYY HH24:MI:SS') AS end_date,
+            CASE
+                WHEN EXISTS (
+                    SELECT
+                        1
+                    FROM
+                        hrace.t_cemp_violation_action v
+                    WHERE
+                        v.cva_safno = a.cpd_person_no
+                        AND v.cva_atd_date = a.attendance_day
+                        AND v.cva_violation_type = 'VIOTYPE2'
+                        AND v.cva_loc_code = P_LOCATIONCODE
+                ) THEN
+                    'Completed'
+                ELSE
+                    'Pending'
+            END AS status,
+            (
+                SELECT
+                    cva_remarks_tk_details
+                FROM
+                    hrace.t_cemp_violation_action v
+                WHERE
+                    v.cva_safno = a.cpd_person_no
+                    AND v.cva_atd_date = a.attendance_day
+                    AND v.cva_violation_type = 'VIOTYPE2'
+                    AND v.cva_loc_code = P_LOCATIONCODE
+            ) AS remarks
+        from
+            final_attd a
+            join worker_daily wd on wd.company_code = a.company_code
+                and wd.dept_code = a.dept_code
+                and wd.vendor_code = a.vendor_code
+                and wd.cpd_person_no = a.cpd_person_no
+                and wd.work_date = a.attendance_day OUTER APPLY (
+                    select
+                        g.*
+                    from
+                        hrace.t_cemp_gatepass g
+                    where
+                        g.cgp_comp_code = P_LOCATIONCODE
+                        AND g.cgp_safety_pass_no = a.cpd_person_no
+                    order by
+                        nvl(g.cgp_release_dt, g.cgp_gp_issued_on) DESC
+                    fetch first 1 row only
+                ) cgp
+                left join (
+                    SELECT DISTINCT
+                        w.wod_comp_code,
+                        w.wod_wo_number,
+                        LISTAGG(e.ema_ename, ' and ') WITHIN GROUP(
+                            ORDER BY
+                                e.ema_ename
+                        ) AS owner_and_admin
+                    FROM
+                        hrace.t_workorder_details   w
+                        JOIN hrace.v_empl_all            e ON e.ema_perno IN (
+                            w.wod_cont_owner,
+                            w.wod_cont_admin
+                        )
+                    WHERE
+                        w.wod_comp_code = P_LOCATIONCODE
+                    GROUP BY
+                        w.wod_comp_code,
+                        w.wod_wo_number
+                ) ca_names on ca_names.wod_comp_code = P_LOCATIONCODE
+                            and ca_names.wod_wo_number = cgp.cgp_wo_number
+    ), continuous_shift_duty_pending_by_tk as (
+        select 
+            *
+        from 
+            continuous_shift_duty x
+        where
+            not exists (
+                select
+                    1
+                from
+                    hrace.t_cemp_violation_action v
+                where
+                    v.cva_loc_code = P_LOCATIONCODE
+                    and v.cva_violation_type = 'VIOTYPE2'
+                    and v.cva_safno = x.safety_pass_no
+                    and trunc(v.cva_atd_date) = to_date(x.attendance_day, 'DD-MM-YYYY')
+            )
+    ), consequtive_10_days_present_at_work as (
+        select
+            cd.ced_company_code        AS location_code,
+            vs.cpd_person_no           AS safety_pass_no,
+            cd.ced_firstname
+            || ' '
+            || cd.ced_lastname AS worker_name,
+            nvl(spdtl.cgp_vendor_code, cd.ced_vendor_code) AS vendor_code,
+            (
+                SELECT
+                    vdt_vendor_name
+                FROM
+                    hrace.t_vendor_details
+                WHERE
+                    vdt_company_code = P_LOCATIONCODE
+                    AND vdt_vendor_code = nvl(spdtl.cgp_vendor_code, cd.ced_vendor_code)
+            ) AS vendor_name,
+            (
+                SELECT
+                    vmd_nature_of_work
+                FROM
+                    hrace.t_vendor_misc_details
+                WHERE
+                    vmd_vendor_code = nvl(spdtl.cgp_vendor_code, cd.ced_vendor_code)
+                    AND vmd_comp_code = P_LOCATIONCODE
+            ) AS nature_of_work,
+            '' AS shift,
+            (
+                SELECT
+                    cdp_dept_code
+                    || '-'
+                    || cdp_dept_name
+                FROM
+                    hrace.t_cnt_dept_master
+                WHERE
+                    cdp_comp_code = P_LOCATIONCODE
+                    AND cdp_dept_code = nvl(spdtl.cgp_cont_dept_code, ced_dept_code)
+            ) AS department,
+            spdtl.cgp_wo_number        AS work_order_no,
+            '' AS in_time,
+            '' AS out_time,
+            '' AS total_hours,
+            TO_CHAR(vs.end_date,'DD-MM-YYYY') AS attendance_day,
+            TO_CHAR(vs.consecutive_days) AS total_days,
+            TO_CHAR(vs.start_date, 'DD-MM-YYYY') AS start_date,
+            TO_CHAR(vs.end_date, 'DD-MM-YYYY') AS end_date,
+            CASE
+                WHEN EXISTS (
+                    SELECT
+                        1
+                    FROM
+                        hrace.t_cemp_violation_action v
+                    WHERE
+                        v.cva_safno = vs.cpd_person_no
+                        AND v.cva_vendor_cd = nvl(spdtl.cgp_vendor_code, cd.ced_vendor_code)
+                        AND v.cva_loc_code = cd.ced_company_code
+                        AND v.cva_violation_type = 'VIOTYPE3'
+                        AND trunc(v.cva_start_date) = trunc(vs.start_date)
+                        AND trunc(v.cva_end_date) = trunc(vs.end_date)
+                ) THEN
+                    'Completed'
+                ELSE
+                    'Pending'
+            END AS status,
+            (
+                SELECT
+                    cva_remarks_tk_details
+                FROM
+                    hrace.t_cemp_violation_action v
+                WHERE
+                    v.cva_safno = vs.cpd_person_no
+                    AND v.cva_vendor_cd = nvl(spdtl.cgp_vendor_code, cd.ced_vendor_code)
+                    AND v.cva_loc_code = cd.ced_company_code
+                    AND v.cva_violation_type = 'VIOTYPE3'
+                    AND trunc(v.cva_start_date) = trunc(vs.start_date)
+                    AND trunc(v.cva_end_date) = trunc(vs.end_date)
+            ) AS remarks,
+            ca_names.owner_and_admin   AS ca_co_name
+        from
+            valid_10_days_streaks vs
+            join hrace.t_cemp_details cd
+                on cd.ced_safety_pass_no = vs.cpd_person_no
+                and cd.ced_sp_enabled IN ('Y', 'N')
+                and cd.ced_company_code = P_LOCATIONCODE
+            left join (
+                select
+                    cgp_safety_pass_no,
+                    cgp_wo_number,
+                    cgp_vendor_code,
+                    cgp_cont_dept_code,
+                    cgp_comp_code
+                from (
+                    select
+                        cgp.*,
+                        ROW_NUMBER() OVER(
+                            PARTITION BY cgp.cgp_safety_pass_no
+                            ORDER BY
+                                cgp.cgp_release_dt DESC
+                        ) AS rn
+                    from
+                        hrace.t_cemp_gatepass cgp
+                    where
+                        trunc(cgp.cgp_release_dt) < trunc(last_day(TO_DATE(P_STARTDATE, 'DD-MM-YYYY')))
+                        and trunc(cgp.cgp_gp_valid_till) >= trunc(TO_DATE(P_STARTDATE, 'DD-MM-YYYY'), 'MM')
+                        and (
+                            cgp.cgp_return_dt IS NULL
+                            OR trunc(cgp.cgp_return_dt) >= trunc(TO_DATE(P_STARTDATE, 'DD-MM-YYYY'), 'MM')
+                        )
+                        and cgp.cgp_comp_code = P_LOCATIONCODE
+                ) where rn = 1
+            ) spdtl on spdtl.cgp_safety_pass_no = vs.cpd_person_no
+                    and spdtl.cgp_comp_code = P_LOCATIONCODE
+            left join (
+                select distinct
+                    w.wod_comp_code,
+                    w.wod_wo_number,
+                    LISTAGG(e.ema_ename, ' and ') WITHIN GROUP(
+                        ORDER BY
+                            e.ema_ename
+                    ) AS owner_and_admin
+                from
+                    hrace.t_workorder_details   w
+                    JOIN hrace.v_empl_all e on e.ema_perno IN (
+                        w.wod_cont_owner,
+                        w.wod_cont_admin
+                    )
+                where
+                    w.wod_comp_code = P_LOCATIONCODE
+                group by
+                    w.wod_comp_code,
+                    w.wod_wo_number
+            ) ca_names on ca_names.wod_comp_code = P_LOCATIONCODE
+                       and ca_names.wod_wo_number = spdtl.cgp_wo_number
+    ), consequtive_10_days_present_at_work_pending_by_tk as (
+        select
+            *
+        from
+            consequtive_10_days_present_at_work x
+        where
+            not exists (
+                select
+                    1
+                from
+                    hrace.t_cemp_violation_action v
+                where
+                    v.cva_safno = x.safety_pass_no
+                    and v.cva_vendor_cd = x.vendor_code
+                    and v.cva_loc_code = x.location_code
+                    and v.cva_violation_type = 'VIOTYPE3'
+                    and trunc(v.cva_start_date) = to_date(x.start_date, 'DD-MM-YYYY')
+                    and trunc(v.cva_end_date) = to_date(x.end_date, 'DD-MM-YYYY')
+            )
+    ), shift_wise_attendance_data as (
+        select
+            a.company_code AS location_code,
+            a.cpd_person_no AS safety_pass_no,
+            a.worker_name,
+            (
+                SELECT vmd_nature_of_work
+                FROM hrace.t_vendor_misc_details
+                WHERE vmd_vendor_code = NVL(cgp.cgp_vendor_code, a.vendor_code)
+                AND vmd_comp_code = P_LOCATIONCODE
+            ) AS nature_of_work,
+            a.shift_category AS shift,
+            NVL(cgp.cgp_vendor_code, a.vendor_code) AS vendor_code,
+            (
+                SELECT vdt_vendor_name
+                FROM hrace.t_vendor_details
+                WHERE vdt_company_code = P_LOCATIONCODE
+                AND vdt_vendor_code = NVL(cgp.cgp_vendor_code, a.vendor_code)
+            ) AS vendor_name,
+            ca_names.owner_and_admin AS ca_co_name,
+            (
+                SELECT cdp_dept_code || '-' || cdp_dept_name
+                FROM hrace.t_cnt_dept_master
+                WHERE cdp_comp_code = P_LOCATIONCODE
+                AND cdp_dept_code = a.dept_code
+            ) AS department,
+            cgp.cgp_wo_number AS work_order_no,
+            TO_CHAR(a.in_ts_resolved,'HH24:MI') AS in_time,
+            TO_CHAR(a.out_ts_resolved,'HH24:MI') AS out_time,
+            a.display_hhmm AS total_hours,
+            '' AS total_days,
+            TO_CHAR(a.attendance_day,'DD-MM-YYYY') AS attendance_day,
+            TO_CHAR(a.in_ts_resolved,'DD-MM-YYYY HH24:MI:SS') AS start_date,
+            TO_CHAR(a.out_ts_resolved,'DD-MM-YYYY HH24:MI:SS') AS end_date,
+            '' AS status,
+            '' AS remarks
+        from 
+            final_attd a OUTER APPLY (
+                SELECT
+                    g.*
+                FROM
+                    hrace.t_cemp_gatepass g
+                WHERE
+                    g.cgp_comp_code = P_LOCATIONCODE
+                    AND g.cgp_safety_pass_no = a.cpd_person_no
+                ORDER BY
+                    nvl(g.cgp_release_dt, g.cgp_gp_issued_on) DESC
+                FETCH FIRST 1 ROW ONLY
+            ) cgp
+            LEFT JOIN (
+                SELECT DISTINCT
+                    w.wod_comp_code,
+                    w.wod_wo_number,
+                    LISTAGG(e.ema_ename, ' and ') WITHIN GROUP(
+                        ORDER BY
+                            e.ema_ename
+                    ) AS owner_and_admin
+                FROM
+                    hrace.t_workorder_details   w
+                    JOIN hrace.v_empl_all            e ON e.ema_perno IN (
+                        w.wod_cont_owner,
+                        w.wod_cont_admin
+                    )
+                WHERE
+                    w.wod_comp_code = P_LOCATIONCODE
+                GROUP BY
+                    w.wod_comp_code,
+                    w.wod_wo_number
+            ) ca_names 
+                ON ca_names.wod_comp_code = a.company_code
+                AND ca_names.wod_wo_number = cgp.cgp_wo_number
+        where
+            P_SHIFT_LIST IS NULL
+            OR shift_category IN (
+                SELECT TRIM(REGEXP_SUBSTR(P_SHIFT_LIST, '[^|]+', 1, LEVEL))
+                FROM dual
+                CONNECT BY REGEXP_SUBSTR(P_SHIFT_LIST, '[^|]+', 1, LEVEL) IS NOT NULL
+            )
+    )
+
+    select
+        P_BATCH_ID, LOCATION_CODE, SAFETY_PASS_NO, WORKER_NAME, 
+        NATURE_OF_WORK, SHIFT, VENDOR_CODE, VENDOR_NAME, CA_CO_NAME,
+        DEPARTMENT, WORK_ORDER_NO, IN_TIME, OUT_TIME, TOTAL_HOURS, 
+        TOTAL_DAYS, ATTENDANCE_DAY, START_DATE, END_DATE, STATUS, REMARKS,
+        'MORE_THAN_12' AS REPORT_TYPE, 'N' AS PENDING_ONLY
+    from inside_premises_more_than_12_hours
+    
+    union all
+    
+    select
+        P_BATCH_ID, LOCATION_CODE, SAFETY_PASS_NO, WORKER_NAME, 
+        NATURE_OF_WORK, SHIFT, VENDOR_CODE, VENDOR_NAME, CA_CO_NAME,
+        DEPARTMENT, WORK_ORDER_NO, IN_TIME, OUT_TIME, TOTAL_HOURS, 
+        TOTAL_DAYS, ATTENDANCE_DAY, START_DATE, END_DATE, STATUS, REMARKS,
+        'MORE_THAN_12' AS REPORT_TYPE, 'Y' AS PENDING_ONLY
+    from inside_premises_more_than_12_hours_pending_by_tk
+    
+    union all
+    
+    select
+        P_BATCH_ID, LOCATION_CODE, SAFETY_PASS_NO, WORKER_NAME, 
+        NATURE_OF_WORK, SHIFT, VENDOR_CODE, VENDOR_NAME, CA_CO_NAME,
+        DEPARTMENT, WORK_ORDER_NO, IN_TIME, OUT_TIME, TOTAL_HOURS, 
+        TOTAL_DAYS, ATTENDANCE_DAY, START_DATE, END_DATE, STATUS, REMARKS,
+        'MORE_THAN_12_LESS_THAN_9' AS REPORT_TYPE, 'N' AS PENDING_ONLY
+    from inside_premises_more_than_12_and_less_than_9_hours
+    
+    UNION ALL
+    
+    SELECT
+        P_BATCH_ID, LOCATION_CODE, SAFETY_PASS_NO, WORKER_NAME, 
+        NATURE_OF_WORK, SHIFT, VENDOR_CODE, VENDOR_NAME, CA_CO_NAME,
+        DEPARTMENT, WORK_ORDER_NO, IN_TIME, OUT_TIME, TOTAL_HOURS, 
+        TOTAL_DAYS, ATTENDANCE_DAY, START_DATE, END_DATE, STATUS, REMARKS,
+        'MORE_THAN_12_LESS_THAN_9' AS REPORT_TYPE, 'Y' AS PENDING_ONLY
+    FROM inside_premises_more_than_12_and_less_than_9_hours_pending_by_tk
+    
+    UNION ALL
+    
+    SELECT
+        P_BATCH_ID, LOCATION_CODE, SAFETY_PASS_NO, WORKER_NAME, 
+        NATURE_OF_WORK, SHIFT, VENDOR_CODE, VENDOR_NAME, CA_CO_NAME,
+        DEPARTMENT, WORK_ORDER_NO, IN_TIME, OUT_TIME, TOTAL_HOURS, 
+        TOTAL_DAYS, ATTENDANCE_DAY, START_DATE, END_DATE, STATUS, REMARKS,
+        'CONTINUOUS_SHIFT_DUTY' AS REPORT_TYPE, 'N' AS PENDING_ONLY
+    FROM continuous_shift_duty
+    
+    UNION ALL
+    
+    SELECT 
+        P_BATCH_ID, LOCATION_CODE, SAFETY_PASS_NO, WORKER_NAME, 
+        NATURE_OF_WORK, SHIFT, VENDOR_CODE, VENDOR_NAME, CA_CO_NAME,
+        DEPARTMENT, WORK_ORDER_NO, IN_TIME, OUT_TIME, TOTAL_HOURS, 
+        TOTAL_DAYS, ATTENDANCE_DAY, START_DATE, END_DATE, STATUS, REMARKS,
+        'CONTINUOUS_SHIFT_DUTY' AS REPORT_TYPE, 'Y' AS PENDING_ONLY
+    FROM continuous_shift_duty_pending_by_tk
+    
+    UNION ALL
+    
+    SELECT
+        P_BATCH_ID, LOCATION_CODE, SAFETY_PASS_NO, WORKER_NAME, 
+        NATURE_OF_WORK, SHIFT, VENDOR_CODE, VENDOR_NAME, CA_CO_NAME,
+        DEPARTMENT, WORK_ORDER_NO, IN_TIME, OUT_TIME, TOTAL_HOURS, 
+        TOTAL_DAYS, ATTENDANCE_DAY, START_DATE, END_DATE, STATUS, REMARKS,
+        'CONSEQUTIVE_10_DAYS' AS REPORT_TYPE, 'N' AS PENDING_ONLY
+    FROM consequtive_10_days_present_at_work
+    
+    UNION ALL 
+    
+    SELECT
+        P_BATCH_ID, LOCATION_CODE, SAFETY_PASS_NO, WORKER_NAME, 
+        NATURE_OF_WORK, SHIFT, VENDOR_CODE, VENDOR_NAME, CA_CO_NAME,
+        DEPARTMENT, WORK_ORDER_NO, IN_TIME, OUT_TIME, TOTAL_HOURS, 
+        TOTAL_DAYS, ATTENDANCE_DAY, START_DATE, END_DATE, STATUS, REMARKS,
+        'CONSEQUTIVE_10_DAYS' AS REPORT_TYPE, 'Y' AS PENDING_ONLY
+    FROM consequtive_10_days_present_at_work_pending_by_tk
+    
+    UNION ALL
+    
+    SELECT
+        P_BATCH_ID, LOCATION_CODE, SAFETY_PASS_NO, WORKER_NAME, 
+        NATURE_OF_WORK, SHIFT, VENDOR_CODE, VENDOR_NAME, CA_CO_NAME,
+        DEPARTMENT, WORK_ORDER_NO, IN_TIME, OUT_TIME, TOTAL_HOURS, 
+        TOTAL_DAYS, ATTENDANCE_DAY, START_DATE, END_DATE, STATUS, REMARKS,
+        'SHIFT_WISE_ATTENDANCE' AS REPORT_TYPE, 'N' AS PENDING_ONLY
+    FROM shift_wise_attendance_data
+    ;
+    
+    commit;
+END;
+/
+
+
+
+BEGIN
+    HRACE.PRC_GENERATE_ATTENDANCE_AUTOMAIL_STAGE(
+        P_BATCH_ID      => 'TEST_4800_20261127',
+        P_LOCATIONCODE  => '4800',
+        P_STARTDATE     => '27-11-2026',
+        P_DEPT_CODES    => NULL,
+        P_CUTOFF_HOUR   => 5,
+        P_GAP_HOURS     => 9
+    );
+END;
+/
