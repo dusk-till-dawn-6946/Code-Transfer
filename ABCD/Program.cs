@@ -52,6 +52,8 @@ namespace ATTENDANCE_AUTOMAILER
         static void Main(string[] args)
         {
             string batchId = string.Empty;
+            DateTime batchStartTime = DateTime.Now;
+
             try
             {
                 BatchRequest request = ParseArguments(args);
@@ -59,9 +61,22 @@ namespace ATTENDANCE_AUTOMAILER
 
                 batchId = "ATT_" + request.RunDate.ToString("yyyyMMdd") + "_" + DateTime.Now.ToString("HHmmss");
 
-                BatchLogger.Log(batchId, "ATTENDANCE_AUTOMAILER", request.RunDate, null, null, request.ShiftList, "BATCH_START", "STARTED", "Batch execution started");
+                Console.WriteLine(new string('=', 120));
+                Console.WriteLine("ATTENDANCE_AUTOMAILER");
+                Console.WriteLine("Start time          : " + DateTime.Now.ToString("dd-MM-yyyy HH:mm:ss"));
+                Console.WriteLine("Batch id            : " + batchId);
+                Console.WriteLine("Run date            : " + request.RunDate.ToString("dd-MM-yyyy"));
+                Console.WriteLine("Shift list          : " + request.ShiftList);
+                Console.WriteLine("Location filter     : " + (string.IsNullOrWhiteSpace(request.LocationCode) ? "ALL" : request.LocationCode));
+                Console.WriteLine("Impact level filter : " + (string.IsNullOrWhiteSpace(request.ImpactLevel) ? "ALL" : request.ImpactLevel));
+                Console.WriteLine("Mail mode           : " + (request.NoMail ? "NO MAIL, files written to disk" : "SEND MAIL"));
+                Console.WriteLine(new string('=', 120));
+
+                BatchLogger.Log(batchId, "ATTENDANCE_AUTOMAILER", request.RunDate, null, null, request.ShiftList, "BATCH_START", "STARTED", "Batch execution started. Batch id: " + batchId + ". Run date: " + request.RunDate.ToString("dd-MM-yyyy") + ". Shift list: " + request.ShiftList + ". Location: " + (string.IsNullOrWhiteSpace(request.LocationCode) ? "ALL" : request.LocationCode) + ". Impact level: " + (string.IsNullOrWhiteSpace(request.ImpactLevel) ? "ALL" : request.ImpactLevel) + ". Mail mode: " + (request.NoMail ? "NO MAIL, files only" : "SEND MAIL"));
 
                 List<LocationImpactConfig> configurations = GetLocationConfigurations();
+
+                BatchLogger.Log(batchId, "ATTENDANCE_AUTOMAILER", request.RunDate, null, null, request.ShiftList, "LOCATION_LOOKUP", "COMPLETED", "Location and impact configuration loaded from T_CEMP_TYPE_MASTER: " + configurations.Count + " row(s)");
 
                 if (!string.IsNullOrWhiteSpace(request.LocationCode))
                     configurations = configurations.Where(x => x.CompanyCode == request.LocationCode).ToList();
@@ -69,13 +84,15 @@ namespace ATTENDANCE_AUTOMAILER
                 if (!string.IsNullOrWhiteSpace(request.ImpactLevel))
                     configurations = configurations.Where(x => x.ImpactLevel == request.ImpactLevel).ToList();
 
+                BatchLogger.Log(batchId, "ATTENDANCE_AUTOMAILER", request.RunDate, null, null, request.ShiftList, "LOCATION_LOOKUP", configurations.Count == 0 ? "SKIPPED" : "COMPLETED", "Location and impact rows selected for execution: " + configurations.Count);
+
                 var impactGroups = configurations.GroupBy(x => x.ImpactLevel).OrderBy(x => x.Key).ToList();
 
                 foreach (var impactGroup in impactGroups)
                 {
-                    BatchLogger.Log(batchId, "ATTENDANCE_AUTOMAILER", request.RunDate, null, impactGroup.Key, request.ShiftList, "IMPACT_LEVEL", "STARTED", "Impact execution started");
-
                     int maxDegree = GetMaxDegreeOfParallelism(impactGroup.Key);
+
+                    BatchLogger.Log(batchId, "ATTENDANCE_AUTOMAILER", request.RunDate, null, impactGroup.Key, request.ShiftList, "IMPACT_LEVEL", "STARTED", "Impact execution started. Impact level: " + impactGroup.Key + ". Locations: " + impactGroup.Count() + ". Parallel limit: " + maxDegree);
 
                     Parallel.ForEach(impactGroup, new ParallelOptions { MaxDegreeOfParallelism = maxDegree }, location =>
                     {
@@ -93,16 +110,20 @@ namespace ATTENDANCE_AUTOMAILER
                         }
                     });
 
-                    BatchLogger.Log(batchId, "ATTENDANCE_AUTOMAILER", request.RunDate, null, impactGroup.Key, request.ShiftList, "IMPACT_LEVEL", "COMPLETED", "Impact execution completed");
+                    BatchLogger.Log(batchId, "ATTENDANCE_AUTOMAILER", request.RunDate, null, impactGroup.Key, request.ShiftList, "IMPACT_LEVEL", "COMPLETED", "Impact execution completed. Impact level: " + impactGroup.Key);
                 }
 
                 BatchLogger.Log(batchId, "ATTENDANCE_AUTOMAILER", request.RunDate, null, null, request.ShiftList, "BATCH_COMPLETE", "COMPLETED", "Stage table generation completed");
 
                 ProcessLocationWorkbooksAndMails(batchId, request);
 
-                BatchLogger.Log(batchId, "ATTENDANCE_AUTOMAILER", request.RunDate, null, null, request.ShiftList, "BATCH_COMPLETE", "COMPLETED", request.NoMail
+                BatchLogger.Log(batchId, "ATTENDANCE_AUTOMAILER", request.RunDate, null, null, request.ShiftList, "BATCH_COMPLETE", "COMPLETED", (request.NoMail
                     ? "Workbook generation, mail body generation and mail drop completed (noMail mode)"
-                    : "Workbook generation, mail preview and mail delivery completed");
+                    : "Workbook generation, mail preview and mail delivery completed") + ". Elapsed time: " + (DateTime.Now - batchStartTime).ToString(@"hh\:mm\:ss"));
+
+                Console.WriteLine(new string('=', 120));
+                Console.WriteLine("Batch finished at " + DateTime.Now.ToString("dd-MM-yyyy HH:mm:ss") + ". Elapsed time: " + (DateTime.Now - batchStartTime).ToString(@"hh\:mm\:ss") + ".");
+                Console.WriteLine(new string('=', 120));
             }
             catch (Exception ex)
             {
@@ -232,8 +253,12 @@ namespace ATTENDANCE_AUTOMAILER
 
         public static class BatchLogger
         {
+            private static readonly object ConsoleLock = new object();
+
             public static void Log(string batchId, string batchName, DateTime runDate, string locationCode, string impactLevel, string shiftList, string stepName, string status, string message, string errorMessage = null, string stackTrace = null)
             {
+                WriteToConsole(locationCode, impactLevel, stepName, status, message, errorMessage);
+
                 try
                 {
                     using (OracleConnection con = new OracleConnection(connection))
@@ -261,7 +286,53 @@ namespace ATTENDANCE_AUTOMAILER
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    lock (ConsoleLock)
+                    {
+                        Console.WriteLine("           Database log failed: " + ex.Message);
+                    }
+                }
+            }
+
+            private static void WriteToConsole(string locationCode, string impactLevel, string stepName, string status, string message, string errorMessage)
+            {
+                StringBuilder line = new StringBuilder();
+
+                line.Append(DateTime.Now.ToString("HH:mm:ss"));
+                line.Append(" | ");
+                line.Append((stepName ?? string.Empty).PadRight(22));
+                line.Append(" | ");
+                line.Append((status ?? string.Empty).PadRight(10));
+                line.Append(" | ");
+
+                if (!string.IsNullOrWhiteSpace(locationCode))
+                {
+                    line.Append("LOC=");
+                    line.Append(locationCode);
+                    line.Append(" | ");
+                }
+
+                if (!string.IsNullOrWhiteSpace(impactLevel))
+                {
+                    line.Append("IMPACT=");
+                    line.Append(impactLevel);
+                    line.Append(" | ");
+                }
+
+                line.Append(message ?? string.Empty);
+
+                lock (ConsoleLock)
+                {
+                    Console.WriteLine(line.ToString());
+
+                    if (!string.IsNullOrWhiteSpace(errorMessage))
+                    {
+                        Console.WriteLine("           Error: " + errorMessage);
+                    }
+
+                    Console.Out.Flush();
+                }
             }
         }
 
